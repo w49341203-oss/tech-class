@@ -4,6 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>我的科技業之路</title>
+    <!-- 流量統計（v1.1，2026-11-30）：Google Analytics 資源「hh-2e4b8」的網頁串流（與煉金學園共用，用網址路徑 /tech-class/ 區分）。只記瀏覽人數與停留時間，不送班級、座號、姓名；載入失敗不影響遊戲。 -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-XJ4RGMGPS8"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
+        gtag('config', 'G-XJ4RGMGPS8');
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script crossorigin src="https://unpkg.com/react@18.2.0/umd/react.development.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.development.js"></script>
@@ -2280,5 +2288,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
         const root = ReactDOM.createRoot(document.getElementById('root'));
         root.render(<App />);
     </script>
+    <!-- 版本號：讓真機一眼分辨新版與快取舊版；不擋點擊 -->
+    <div style="position:fixed;left:4px;bottom:2px;font-size:10px;opacity:.4;color:#888;pointer-events:none;z-index:1">v1.1</div>
 </body>
 </html>
