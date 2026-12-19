@@ -44,7 +44,7 @@
         .notification-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1f2937; color: white; padding: 12px 24px; border-radius: 50px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); z-index: 10000; animation: bounceIn 0.5s ease-out; font-weight: bold; pointer-events: none; }
         @keyframes bounceIn { 0% { opacity:0; transform: translateX(-50%) scale(0.8); } 60% { opacity:1; transform: translateX(-50%) scale(1.05); } 100% { transform: translateX(-50%) scale(1); } }
         .news-ticker { background: #b91c1c; color: white; padding: 8px 16px; display: flex; justify-content: space-between; align-items: center; font-weight: bold; font-size: 0.9rem; position: fixed; top: 0; left: 0; right: 0; z-index: 100; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
-        .main-container { padding-top: 40px; }
+        .main-container { padding-top: 40px; padding-top: max(40px, var(--news-h, 0px)); }
         .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 30px; height: 30px; animation: spin 2s linear infinite; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
         .report-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -103,6 +103,43 @@
         const INITIAL_PERSONAL = 20000;
         const DEFAULT_TEACHER_PWD = "8888";
         const TECH_UPGRADE_COST = 2000000;
+        // v1.2 防作弊上限：避免把公司資金用薪水/分紅搬進個人存款
+        const MAX_SALARY = 300000;      // 月薪上限
+        const MAX_BONUS_RATIO = 100;    // 分紅比例上限（%）
+        const isPosInt = (n) => Number.isInteger(n) && n > 0;  // 數量、單價、金額一律正整數
+        const checkSalary = (v) => {
+            const s = Number(v);
+            if (!Number.isInteger(s) || s < 0) return "❌ 薪資必須是 0 以上的整數";
+            if (s > MAX_SALARY) return `❌ 月薪上限 $${MAX_SALARY.toLocaleString()}`;
+            return null;
+        };
+
+        // v1.2 研發答題：題目取自煉金學園題庫（同一個 Firebase 專案）
+        const QUIZ_BANK_APP_ID = "science_game_v1";
+        const QUIZ_WRONG_COOLDOWN_MS = 30000;  // 答錯冷卻 30 秒
+        const QUIZ_CHAPTERS = {
+            "8上-1": "基本測量", "8上-2": "物質的世界", "8上-3": "波動與聲音",
+            "8上-4": "光、影像與顏色", "8上-5": "溫度與熱", "8上-6": "物質的基本結構",
+            "8下-1": "化學反應", "8下-2": "氧化還原反應", "8下-3": "電解質與酸鹼鹽",
+            "8下-4": "反應速率與平衡", "8下-5": "有機化合物", "8下-6": "力與壓力"
+        };
+        const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+        // 把煉金學園的題目整理成精簡格式；不合格或附圖的題目回傳 null（不出）
+        const cleanQuizQuestion = (id, q) => {
+            if (!q || typeof q.question !== 'string' || !q.question.trim()) return null;
+            if (q.imageUrl) return null;
+            const ans = String(q.answer || '').toUpperCase();
+            if (!['A', 'B', 'C', 'D'].includes(ans)) return null;
+            const src = q.options || {};
+            const opts = {};
+            ['A', 'B', 'C', 'D'].forEach(L => { if (src[L] != null && String(src[L]).trim() !== '') opts[L] = String(src[L]); });
+            if (!opts[ans] || Object.keys(opts).length < 2) return null;
+            const hint = Array.isArray(q.hints) && q.hints.length ? String(q.hints[q.hints.length - 1]) : '';
+            return { id: String(id), ch: String(q.chapter || ''), q: q.question, o: opts, a: ans, h: hint };
+        };
+        const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+        const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+        const lsDel = (k) => { try { localStorage.removeItem(k); } catch (e) {} };
 
         const BASE_LIVING_SINGLE = 10000;
         const BASE_LIVING_MARRIED = 15000;
@@ -159,18 +196,20 @@
         };
 
         // 虛擬上游同業 — 中游/下游可向其採購完成品，無議價、無賣方審核，只需買方財務核准
+        // v1.3（2026-12-01 Helen 拍板）：便宜的那家＝上游單位成本 × 1.8，另一家＝成本 × 1.95（取到百元）
+        // 原本約 1.4～1.5 倍，上游付不出每次 40 萬薪水；1.8 倍仍低於舊版上游自訂的 2 倍
         const VIRTUAL_VENDORS = {
             "company-1": [
-                { name: "聯電 (虛擬)", products: { "7nm 晶片": 5000, "5nm 晶片": 6500, "3nm 晶片": 8000 } },
-                { name: "三星晶圓 (虛擬)", products: { "7nm 晶片": 5500, "5nm 晶片": 7000, "3nm 晶片": 8500 } }
+                { name: "聯電 (虛擬)", products: { "7nm 晶片": 6300, "5nm 晶片": 8100, "3nm 晶片": 9900 } },
+                { name: "三星晶圓 (虛擬)", products: { "7nm 晶片": 6800, "5nm 晶片": 8800, "3nm 晶片": 10700 } }
             ],
             "company-2": [
-                { name: "玉晶光 (虛擬)", products: { "標準鏡頭": 3000, "廣角鏡頭": 3800, "高階鏡頭": 4500 } },
-                { name: "Sony Lens (虛擬)", products: { "標準鏡頭": 3300, "廣角鏡頭": 4200, "高階鏡頭": 5000 } }
+                { name: "玉晶光 (虛擬)", products: { "標準鏡頭": 3600, "廣角鏡頭": 4500, "高階鏡頭": 5400 } },
+                { name: "Sony Lens (虛擬)", products: { "標準鏡頭": 3900, "廣角鏡頭": 4900, "高階鏡頭": 5900 } }
             ],
             "company-3": [
-                { name: "友達 (虛擬)", products: { "LCD 面板": 11500, "LED 面板": 13000, "OLED 面板": 15500 } },
-                { name: "LG Display (虛擬)", products: { "LCD 面板": 12500, "LED 面板": 14000, "OLED 面板": 16500 } }
+                { name: "友達 (虛擬)", products: { "LCD 面板": 14400, "LED 面板": 16200, "OLED 面板": 19800 } },
+                { name: "LG Display (虛擬)", products: { "LCD 面板": 15600, "LED 面板": 17600, "OLED 面板": 21500 } }
             ]
         };
 
@@ -187,10 +226,18 @@
             return list;
         };
 
-        // 價格浮動 ±5%
-        const fluctuatePrice = (base) => {
-            const r = (Math.random() - 0.5) * 0.1; // -0.05 ~ +0.05
-            return Math.round(base * (1 + r));
+        // 價格浮動 ±5%：v1.2 改成「每 10 分鐘換一次、全班同一時段同一個價」
+        // 用時段編號算出固定的亂數，不需讀寫資料庫，也無法靠狂按重新報價刷低價
+        const VIRTUAL_PRICE_SLOT_MS = 10 * 60 * 1000;
+        const hashStr = (s) => {
+            let h = 2166136261;
+            for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+            h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15;
+            return h >>> 0;
+        };
+        const slotPrice = (base, key, slot) => {
+            const r = (hashStr(`${key}|${slot}`) % 10001) / 10000; // 0 ~ 1
+            return Math.round(base * (1 + (r - 0.5) * 0.1));        // -5% ~ +5%
         };
 
         // === 稅務輔助 ===
@@ -288,6 +335,22 @@
             return qty > 0 ? totalCost / qty : 0;
         };
 
+        // 生產區顯示用：每個產品成本 ≈ 製造費 + 原料（原料用目前庫存的平均成本；上游沒庫存時用進口價）
+        const estimateProduceUnitCost = (recipe, aggInv, compId) => {
+            const yieldN = recipe.yield || 1;
+            const make = recipe.cost / yieldN;
+            let mat = 0;
+            for (const n of recipe.needs) {
+                const inv = aggInv.find(i => i.name === n.name);
+                let p = (inv && inv.quantity > 0) ? inv.avgCost : null;
+                if (p == null && RAW_MATS[compId] && RAW_MATS[compId].name === n.name) p = RAW_MATS[compId].cost;
+                if (p == null) return { make: Math.round(make), mat: null, total: null };
+                mat += p * n.qty;
+            }
+            mat = mat / yieldN;
+            return { make: Math.round(make), mat: Math.round(mat), total: Math.round(make + mat) };
+        };
+
         const LineChartSVG = ({ data, width = 480, height = 200, color = "#2563eb", label = "" }) => {
             if (!data || data.length === 0) return <div className="text-xs text-slate-400 text-center py-4">無資料</div>;
             const pad = { l: 50, r: 10, t: 20, b: 30 };
@@ -376,7 +439,7 @@
             return <div className="custom-modal-overlay"><div className="custom-modal text-center">
                 <h3 className={`font-bold text-lg mb-4 ${color === 'red' ? 'text-red-700' : 'text-emerald-700'}`}>{title}</h3>
                 <input type="number" min="1" step="1" onKeyDown={blockNonInt} className="w-full p-2 border rounded mb-4" placeholder="輸入金額" value={v} onChange={e => setV(e.target.value)} />
-                <div className="flex justify-end gap-2"><Button color="gray" onClick={onClose}>取消</Button><Button color={color || "blue"} onClick={() => { if (Number(v) > 0) onSubmit(Number(v)); }}>確認</Button></div>
+                <div className="flex justify-end gap-2"><Button color="gray" onClick={onClose}>取消</Button><Button color={color || "blue"} onClick={() => { if (isPosInt(Number(v))) onSubmit(Number(v)); }}>確認</Button></div>
             </div></div>;
         };
 
@@ -476,8 +539,18 @@
         const NewsBanner = ({ text, onTeacherDismiss }) => {
             const [visible, setVisible] = useState(true);
             const [busy, setBusy] = useState(false);
+            const barRef = React.useRef(null);
             useEffect(() => { if (text) setVisible(true); }, [text]);
-            if (!text || !visible) return null;
+            const shown = !!text && visible;
+            // v1.2：把跑馬燈實際高度告訴頁面（--news-h），公司頁標題列會往下讓位，不再被蓋住
+            useEffect(() => {
+                const root = document.documentElement;
+                const update = () => root.style.setProperty('--news-h', (shown && barRef.current) ? barRef.current.offsetHeight + 'px' : '0px');
+                update();
+                window.addEventListener('resize', update);
+                return () => { window.removeEventListener('resize', update); root.style.setProperty('--news-h', '0px'); };
+            }, [shown, text]);
+            if (!shown) return null;
             const handleClose = async () => {
                 if (busy) return;
                 if (onTeacherDismiss) {
@@ -489,7 +562,7 @@
                 }
             };
             return (
-                <div className="news-ticker">
+                <div className="news-ticker" ref={barRef}>
                     <div className="flex-1 text-center">📢 快訊：{text}</div>
                     <button onClick={handleClose} disabled={busy} className="ml-4 text-white hover:bg-red-800 rounded px-2 cursor-pointer disabled:opacity-50" title={onTeacherDismiss ? "結束此則快訊（全班同步消失）" : "在我的畫面隱藏"}>✕</button>
                 </div>
@@ -541,6 +614,7 @@
             const sorted = [...users].sort((a, b) => {
                 if (sortKey === 'balance') return (b.personalBalance || 0) - (a.personalBalance || 0);
                 if (sortKey === 'salary') return (b.salary || 0) - (a.salary || 0);
+                if (sortKey === 'quiz') return (b.quizRight || 0) - (a.quizRight || 0) || (a.quizWrong || 0) - (b.quizWrong || 0);
                 return (a.name || "").localeCompare(b.name || "");
             });
             return <div className="custom-modal-overlay"><div className="custom-modal-lg" style={{maxWidth: 900}}>
@@ -549,10 +623,11 @@
                     <button onClick={() => setSortKey('name')} className={`cursor-pointer px-2 py-1 rounded ${sortKey === 'name' ? 'bg-indigo-600 text-white' : 'bg-slate-200'}`}>姓名</button>
                     <button onClick={() => setSortKey('balance')} className={`cursor-pointer px-2 py-1 rounded ${sortKey === 'balance' ? 'bg-indigo-600 text-white' : 'bg-slate-200'}`}>存款</button>
                     <button onClick={() => setSortKey('salary')} className={`cursor-pointer px-2 py-1 rounded ${sortKey === 'salary' ? 'bg-indigo-600 text-white' : 'bg-slate-200'}`}>薪資</button>
+                    <button onClick={() => setSortKey('quiz')} className={`cursor-pointer px-2 py-1 rounded ${sortKey === 'quiz' ? 'bg-indigo-600 text-white' : 'bg-slate-200'}`}>研發答題</button>
                 </div>
                 <div className="overflow-x-auto">
                 <table className="report-table text-xs"><thead><tr>
-                    <th>姓名</th><th>公司</th><th>職務</th><th>月薪</th><th>存款</th><th>住屋</th><th>每月房</th><th>家庭</th><th>小孩</th><th>每月生活費</th><th>連續欠繳</th><th>狀態</th>
+                    <th>姓名</th><th>公司</th><th>職務</th><th>月薪</th><th>存款</th><th>住屋</th><th>每月房</th><th>家庭</th><th>小孩</th><th>每月生活費</th><th>連續欠繳</th><th>狀態</th><th>研發答題</th>
                 </tr></thead><tbody>
                     {sorted.map(u => {
                         const housing = HOUSING_OPTIONS[u.housing || "none"];
@@ -573,6 +648,7 @@
                             <td>${monthlyLiving.toLocaleString()}</td>
                             <td className={(u.missedLivingCost || 0) >= 1 ? 'text-red-600 font-bold' : ''}>{u.missedLivingCost || 0} 次</td>
                             <td>{isBank ? <span className="text-red-700 font-bold">💀 已破產</span> : (cannotAfford ? <span className="text-amber-700 font-bold">⚠️ 付不出</span> : '正常')}</td>
+                            <td className="whitespace-nowrap">{((u.quizRight || 0) + (u.quizWrong || 0)) > 0 ? <span><span className="text-emerald-700 font-bold">對 {u.quizRight || 0}</span>／<span className="text-red-600">錯 {u.quizWrong || 0}</span></span> : '-'}</td>
                         </tr>);
                     })}
                 </tbody></table>
@@ -819,15 +895,18 @@
             const allQuotes = useMemo(() => flattenVirtualQuotes(), []);
             const [selectedIdx, setSelectedIdx] = useState("");
             const [qty, setQty] = useState("");
-            const [nonce, setNonce] = useState(0);
-            // 每次重新整理 / 切換選項時，重新生成所有浮動報價
-            const liveQuotes = useMemo(() => allQuotes.map(q => ({ ...q, price: fluctuatePrice(q.basePrice) })), [allQuotes, nonce]);
+            const [now, setNow] = useState(Date.now());
+            useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+            // v1.2：每 10 分鐘一個時段，同一時段全班同價（拿掉「重新報價」，避免狂按刷最低價）
+            const slot = Math.floor(now / VIRTUAL_PRICE_SLOT_MS);
+            const secLeft = Math.max(0, Math.ceil(((slot + 1) * VIRTUAL_PRICE_SLOT_MS - now) / 1000));
+            const liveQuotes = useMemo(() => allQuotes.map(q => ({ ...q, price: slotPrice(q.basePrice, `${q.vendorName}|${q.item}`, slot) })), [allQuotes, slot]);
             const sel = selectedIdx !== "" ? liveQuotes[Number(selectedIdx)] : null;
             return (
                 <div className="bg-amber-50 p-3 rounded border border-amber-200">
-                    <div className="flex justify-between items-center mb-2">
-                        <h4 className="font-bold text-sm text-amber-800">🏬 向虛擬上游採購 (價格浮動 ±5%)</h4>
-                        <button onClick={()=>setNonce(n=>n+1)} className="cursor-pointer text-xs px-2 py-0.5 bg-amber-200 hover:bg-amber-300 rounded">🔄 重新報價</button>
+                    <div className="flex justify-between items-center mb-2 flex-wrap gap-1">
+                        <h4 className="font-bold text-sm text-amber-800">🏬 向虛擬上游採購 (每 10 分鐘調價 ±5%)</h4>
+                        <span className="text-xs text-amber-700">🕒 {Math.floor(secLeft / 60)}:{String(secLeft % 60).padStart(2, '0')} 後調價</span>
                     </div>
                     <div className="space-y-2">
                         <select className="w-full p-2 border rounded text-xs" value={selectedIdx} onChange={e=>setSelectedIdx(e.target.value)}>
@@ -846,9 +925,9 @@
                         <Button color="yellow" className="w-full py-1 text-xs" onClick={async ()=>{
                             if(!sel || !qty) return notify("請選擇供應商與商品並輸入數量");
                             const q = Number(qty);
-                            if(!q || q <= 0) return notify("數量必須為正整數");
+                            if(!isPosInt(q)) return notify("❌ 數量必須為正整數（不能有小數）");
                             await onBuy('req_virtual_buy', { vendorName: sel.vendorName, item: sel.item, price: sel.price, qty: q });
-                            setQty(""); setSelectedIdx(""); setNonce(n=>n+1);
+                            setQty(""); setSelectedIdx("");
                         }}>送出採購單 (財務審核後直接到貨)</Button>
                     </div>
                 </div>
@@ -874,6 +953,67 @@
                     <div className="flex justify-end gap-2"><Button color="gray" onClick={onClose}>取消</Button><Button onClick={async ()=>{if(targetId&&price&&qty) await onConfirm({itemName: item.name, targetId, price:Number(price), qty:Number(qty)});}}>送出報價</Button></div>
                 </div></div>
             );
+        };
+
+        // v1.2 老師選今天研發要用的題庫章節（可多選）
+        const QuizChapterModal = ({ current, onClose, onSave }) => {
+            const [sel, setSel] = useState(() => (current && Array.isArray(current.chapters)) ? current.chapters.filter(ch => QUIZ_CHAPTERS[ch]) : []);
+            const toggle = (ch) => setSel(s => s.includes(ch) ? s.filter(x => x !== ch) : [...s, ch]);
+            const ordered = Object.keys(QUIZ_CHAPTERS).filter(k => sel.includes(k));
+            const groups = [["八上", Object.keys(QUIZ_CHAPTERS).filter(k => k.startsWith('8上'))], ["八下", Object.keys(QUIZ_CHAPTERS).filter(k => k.startsWith('8下'))]];
+            return <div className="custom-modal-overlay"><div className="custom-modal-lg">
+                <div className="flex justify-between items-center mb-1"><h3 className="font-bold text-lg text-purple-800">📚 今天研發要用哪幾章的題目？</h3><button onClick={onClose} className="cursor-pointer text-gray-500">✕</button></div>
+                <p className="text-xs text-slate-500 mb-3">學生按「生產」要先答對 1 題，才會送到您這裡做 ISO 審核。可以多選；題目取自煉金學園題庫（附圖題不出）。</p>
+                {groups.map(([label, chs]) => (
+                    <div key={label} className="mb-3">
+                        <div className="font-bold text-sm text-slate-600 mb-1">{label}</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {chs.map(ch => (
+                                <label key={ch} className={`flex items-center gap-2 p-2 border rounded cursor-pointer text-sm ${sel.includes(ch) ? 'bg-purple-50 border-purple-400' : 'hover:bg-slate-50'}`}>
+                                    <input type="checkbox" checked={sel.includes(ch)} onChange={() => toggle(ch)} />
+                                    <span><b>{ch}</b> {QUIZ_CHAPTERS[ch]}</span>
+                                </label>
+                            ))}
+                        </div>
+                    </div>
+                ))}
+                <div className="flex justify-between items-center gap-2 flex-wrap mt-4 pt-3 border-t">
+                    <Button color="gray" className="text-xs" onClick={() => onSave([])}>今天不出題（直接送 ISO）</Button>
+                    <div className="flex gap-2">
+                        <Button color="gray" onClick={onClose}>取消</Button>
+                        <Button color="purple" disabled={ordered.length === 0} onClick={() => onSave(ordered)}>確定（{ordered.length} 章）</Button>
+                    </div>
+                </div>
+            </div></div>;
+        };
+
+        // v1.2 研發經理按「生產」時的答題視窗
+        const ProduceQuizModal = ({ state, onPick, onSubmit, onClose }) => {
+            const { q, recipe, qty, picked, result } = state;
+            const wrong = result === 'wrong';
+            return <div className="custom-modal-overlay"><div className="custom-modal-lg">
+                <div className="flex justify-between items-center mb-2 border-b pb-2">
+                    <h3 className="font-bold text-lg text-purple-800">🔬 研發考驗：答對才能送出生產</h3>
+                    {!wrong && <button onClick={onClose} className="cursor-pointer text-gray-500">✕</button>}
+                </div>
+                <p className="text-xs text-slate-500 mb-2">生產：{recipe.name}（{qty} 批）｜{q.ch} {QUIZ_CHAPTERS[q.ch] || ''}</p>
+                <p className="font-bold text-base mb-3 whitespace-pre-line">{q.q}</p>
+                <div className="space-y-2 mb-4">
+                    {['A', 'B', 'C', 'D'].filter(L => q.o[L] != null).map(L => {
+                        const isAns = wrong && L === q.a;
+                        const isPickedWrong = wrong && L === picked;
+                        const cls = isAns ? 'bg-emerald-50 border-emerald-500' : isPickedWrong ? 'bg-red-50 border-red-400' : picked === L ? 'bg-purple-50 border-purple-500' : 'border-slate-200 hover:bg-slate-50';
+                        return <button key={L} disabled={wrong} onClick={() => onPick(L)} className={`cursor-pointer disabled:cursor-default w-full text-left p-3 border-2 rounded-lg text-sm ${cls}`}><b className="mr-2">{L}.</b>{q.o[L]}{isAns && ' ✅'}{isPickedWrong && ' ❌'}</button>;
+                    })}
+                </div>
+                {wrong ? (<div>
+                    <div className="bg-red-50 border border-red-200 p-3 rounded text-sm text-red-800 mb-2">❌ 答錯了！正確答案是 <b>{q.a}</b>。這次生產沒有送出，原料也沒有扣。<br />⏳ {Math.round(QUIZ_WRONG_COOLDOWN_MS / 1000)} 秒後可以再按生產（會換一題）。</div>
+                    {q.h && <div className="bg-amber-50 border border-amber-200 p-3 rounded text-sm text-amber-900 mb-3">💡 {q.h}</div>}
+                    <div className="flex justify-end"><Button color="gray" onClick={onClose}>知道了</Button></div>
+                </div>) : (
+                    <div className="flex justify-end gap-2"><Button color="gray" onClick={onClose}>先不要</Button><Button color="purple" disabled={!picked} onClick={onSubmit}>送出答案</Button></div>
+                )}
+            </div></div>;
         };
 
         function useSystem() {
@@ -945,6 +1085,12 @@
             const [orphanQueue, setOrphanQueue] = useState([]);
             const [taxModal, setTaxModal] = useState(null); // 'vat' | 'income' | null
             const [showResetTaxConfirm, setShowResetTaxConfirm] = useState(false);
+            const [quizCfg, setQuizCfg] = useState(null);          // 老師端：目前題庫章節設定
+            const [showQuizCfg, setShowQuizCfg] = useState(false); // 老師端：選章節視窗
+            const [quizState, setQuizState] = useState(null);      // 學生端：答題視窗狀態
+            const [nowTick, setNowTick] = useState(Date.now());    // 學生端：答錯冷卻倒數用
+            const quizPromptedRef = React.useRef(false);
+            const isTeacherView = view === 'teacher';
 
             const ALL_PRODUCTS = useMemo(() => {
                 const products = new Set();
@@ -985,19 +1131,56 @@
                 const unsubD = onSnapshot(query(collection(db, 'artifacts', DB_VERSION, 'classes', cls, 'demands'), orderBy('time', 'desc')), snap => {
                     setDemands(snap.docs.map(d=>({id:d.id, ...d.data()})));
                 });
-                const unsubAll = onSnapshot(collection(db, 'artifacts', DB_VERSION, 'classes', cls, 'users'), snap => {
-                    setAllUsers(snap.docs.map(d => ({ ...d.data() })));
-                });
                 let unsubU = () => {};
                 if(user) {
                     unsubU = onSnapshot(doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'users', user.id), snap => {
                         if(snap.exists()) setUser(snap.data());
                     });
                 }
-                return () => { unsubC(); unsubD(); unsubU(); unsubAll(); };
+                return () => { unsubC(); unsubD(); unsubU(); };
             }, [mode, db, cls, user?.id]);
 
-            const notify = (t) => { setMsg(t); setTimeout(()=>setMsg(null), 3000); };
+            // v1.2：全班學生資料（含密碼）只有老師頁需要，學生平板不再下載（省額度、防偷看）
+            useEffect(() => {
+                if (mode !== 'online' || !db || !cls || !isTeacherView) { setAllUsers([]); return; }
+                const { collection, onSnapshot } = window.firebaseModules;
+                const unsub = onSnapshot(collection(db, 'artifacts', DB_VERSION, 'classes', cls, 'users'), snap => {
+                    setAllUsers(snap.docs.map(d => ({ ...d.data() })));
+                });
+                return () => unsub();
+            }, [mode, db, cls, isTeacherView]);
+
+            // v1.2：老師頁讀取本班研發題庫設定；每天第一次進中控台自動跳出選章節
+            useEffect(() => {
+                if (mode !== 'online' || !db || !cls || !isTeacherView) { setQuizCfg(null); return; }
+                const { doc, onSnapshot } = window.firebaseModules;
+                const unsub = onSnapshot(doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'settings', 'quiz'), snap => {
+                    const d = snap.exists() ? snap.data() : { chapters: [], questions: [] };
+                    setQuizCfg(d);
+                    if (!quizPromptedRef.current) {
+                        quizPromptedRef.current = true;
+                        if (d.date !== todayStr()) setShowQuizCfg(true);
+                    }
+                }, err => console.error("讀取題庫設定失敗", err));
+                return () => { unsub(); quizPromptedRef.current = false; };
+            }, [mode, db, cls, isTeacherView]);
+
+            // v1.2：新訊息出現時取消上一則的計時，避免新訊息被舊計時器提早清掉
+            const notifyTimerRef = React.useRef(null);
+            const notify = (t) => { setMsg(t); clearTimeout(notifyTimerRef.current); notifyTimerRef.current = setTimeout(()=>setMsg(null), 3000); };
+
+            // v1.2：學生正在公司頁時被解雇／離職 → 自動回個人頁（原本會卡在 Loading）
+            useEffect(() => {
+                if (view === 'company' && user && !user.companyId) { setView('personal'); notify("ℹ️ 您目前沒有在任何公司任職"); }
+            }, [view, user?.companyId]);
+
+            // v1.2：答錯冷卻倒數（只在冷卻中才每秒更新畫面）
+            useEffect(() => {
+                const until = user?.quizLockUntil || 0;
+                if (until <= Date.now()) return;
+                const t = setInterval(() => { setNowTick(Date.now()); if (Date.now() >= until) clearInterval(t); }, 1000);
+                return () => clearInterval(t);
+            }, [user?.quizLockUntil]);
             const doLogout = () => { localStorage.removeItem('CE_UID'); localStorage.removeItem('CE_IS_TEACHER'); localStorage.removeItem('CE_LAST_VIEW'); localStorage.removeItem('CE_CLS'); setCls(null); setUser(null); setView('class_select'); };
             const handleChangePassword = async (newPwd) => { if(!newPwd || newPwd.length < 1) return notify("密碼不能為空"); try { const { doc, updateDoc, setDoc } = window.firebaseModules; if (view === 'teacher') { await setDoc(doc(db, 'artifacts', DB_VERSION, 'settings', 'teacher'), { password: newPwd }, {merge:true}); setTPwd(newPwd); notify("老師密碼已更新"); } else if (user) { await updateDoc(doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'users', user.id), { password: newPwd }); notify("個人密碼已更新"); } setShowPwdModal(false); } catch(e) { notify("修改失敗"); } };
             const updateNews = async (txt) => { if(!txt) return notify("請輸入內容"); const { doc, setDoc } = window.firebaseModules; await setDoc(doc(db, 'artifacts', DB_VERSION, 'settings', 'teacher'), { news: txt }, {merge: true}); notify("新聞已發布"); setShowNewsModal(false); };
@@ -1079,16 +1262,22 @@
             };
 
             const handleLogin = async (name, pwd) => {
+                // v1.2：名字有「/」會讓資料庫路徑錯亂，先擋下並用中文說明
+                if (name.includes('/')) return notify("❌ 名字不能有「/」符號，請換一個寫法");
+                // v1.2：在點擊當下就要求全螢幕（iPad 必須在點擊當下呼叫，等讀完資料才叫會失效）
+                enterFullscreen();
                 const { doc, getDoc, setDoc } = window.firebaseModules;
                 const uid = `${cls}-${name}`;
-                const ref = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'users', uid);
-                const snap = await getDoc(ref);
-                if (snap.exists()) {
-                    if (snap.data().password === pwd) { setUser(snap.data()); localStorage.setItem('CE_UID', uid); setView("personal"); enterFullscreen(); } else notify("❌ 密碼錯誤");
-                } else {
-                    const newUser = { id: uid, name, password: pwd, personalBalance: INITIAL_PERSONAL, role: "無業", companyId: null, salary: 0, pendingBonus: 0, housing: "none", family: "single", children: 0, familyConfirmed: false, missedLivingCost: 0, isBankrupt: false, jobHistory: [], cumulativeProfit: 0, currentJoinDate: null, orphanagePending: false };
-                    await setDoc(ref, newUser); setUser(newUser); localStorage.setItem('CE_UID', uid); setView("personal"); enterFullscreen();
-                }
+                try {
+                    const ref = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'users', uid);
+                    const snap = await getDoc(ref);
+                    if (snap.exists()) {
+                        if (snap.data().password === pwd) { setUser(snap.data()); localStorage.setItem('CE_UID', uid); setView("personal"); } else notify("❌ 密碼錯誤");
+                    } else {
+                        const newUser = { id: uid, name, password: pwd, personalBalance: INITIAL_PERSONAL, role: "無業", companyId: null, salary: 0, pendingBonus: 0, housing: "none", family: "single", children: 0, familyConfirmed: false, missedLivingCost: 0, isBankrupt: false, jobHistory: [], cumulativeProfit: 0, currentJoinDate: null, orphanagePending: false };
+                        await setDoc(ref, newUser); setUser(newUser); localStorage.setItem('CE_UID', uid); setView("personal");
+                    }
+                } catch (e) { console.error(e); notify("❌ 登入失敗，請確認網路後再試一次"); }
             };
 
             const handleTeacherLogin = () => { if (document.getElementById('tPwd').value === tPwd) { localStorage.setItem('CE_IS_TEACHER', 'true'); setView('teacher'); enterFullscreen(); } else { notify("密碼錯誤"); } };
@@ -1174,7 +1363,7 @@
             };
 
             const submitQuote = async (demandId, price) => {
-                if(!price || Number(price) <= 0) return notify("❌ 報價必須為正數");
+                if(!isPosInt(Number(price))) return notify("❌ 報價必須為正整數（不能有小數）");
                 const { doc, updateDoc, arrayUnion } = window.firebaseModules;
                 const dRef = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'demands', demandId);
                 const companyName = comps[user.companyId]?.name || '未知公司';
@@ -1328,12 +1517,42 @@
             const resetAllTaxSettlement = async () => {
                 const { doc, updateDoc } = window.firebaseModules;
                 try {
+                    // v1.2：只解鎖期末營所稅；營業稅「已繳稅基」不歸 0，避免已繳過稅的銷售額被重扣
                     await Promise.all(Object.values(comps).map(c =>
-                        updateDoc(doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'companies', c.id), { vatBaseSettled: 0, yearEndTaxSettled: false })
+                        updateDoc(doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'companies', c.id), { yearEndTaxSettled: false })
                     ));
-                    notify("🔓 已重置所有公司的稅務結算記錄");
+                    notify("🔓 已解鎖期末營所稅（營業稅不受影響）");
                 } catch (e) { notify("重置失敗"); console.error(e); }
                 setShowResetTaxConfirm(false);
+            };
+
+            // v1.2：老師選好章節 → 從煉金學園題庫讀題，整理成一份存到本班設定（學生生產時只讀這一份）
+            const saveQuizChapters = async (chapters) => {
+                const { doc, setDoc, collection, query, where, getDocs } = window.firebaseModules;
+                const ref = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'settings', 'quiz');
+                try {
+                    if (!chapters.length) {
+                        await setDoc(ref, { chapters: [], questions: [], perChapter: {}, date: todayStr(), updatedAt: Date.now() });
+                        notify("📚 今天不出題：學生按生產會直接送 ISO");
+                        setShowQuizCfg(false);
+                        return;
+                    }
+                    notify("⏳ 正在讀取題庫...");
+                    const bankCol = collection(db, 'artifacts', QUIZ_BANK_APP_ID, 'public', 'data', 'questions');
+                    const perChapter = {};
+                    const questions = [];
+                    for (const ch of chapters) {
+                        const snap = await getDocs(query(bankCol, where('chapter', '==', ch)));
+                        let n = 0;
+                        snap.forEach(d => { const cq = cleanQuizQuestion(d.id, d.data()); if (cq) { questions.push(cq); n++; } });
+                        perChapter[ch] = n;
+                    }
+                    if (questions.length === 0) return notify("❌ 選的章節在題庫裡沒有可用的題目，請改選其他章節");
+                    await setDoc(ref, { chapters, questions, perChapter, date: todayStr(), updatedAt: Date.now() });
+                    const empty = chapters.filter(ch => !perChapter[ch]);
+                    notify(`✅ 已載入 ${questions.length} 題` + (empty.length ? `（${empty.join('、')} 沒有題目）` : ''));
+                    setShowQuizCfg(false);
+                } catch (e) { console.error(e); notify("❌ 題庫讀取失敗，請確認網路後再試一次"); }
             };
 
             const dismissOrphanage = async () => {
@@ -1356,7 +1575,7 @@
             const teacherAction = async (type, payload) => {
                 const { collection, addDoc, doc, runTransaction } = window.firebaseModules;
                 if(type === 'post_demand') {
-                    if (!payload.qty || payload.qty <= 0) return notify("❌ 數量必須為正整數");
+                    if (!isPosInt(payload.qty)) return notify("❌ 數量必須為正整數（不能有小數）");
                     await addDoc(collection(db, 'artifacts', DB_VERSION, 'classes', cls, 'demands'), { item: payload.item, qty: payload.qty, status: 'open', quotes: [], time: new Date().toLocaleString('zh-TW') });
                     notify("需求已發布");
                 }
@@ -1399,7 +1618,7 @@
             };
 
             const LoanAction = async (user, compId, amount, db, cls, notify) => {
-                if (!amount || amount <= 0) return notify("❌ 貸款金額必須大於 0");
+                if (!isPosInt(amount)) return notify("❌ 貸款金額必須是正整數（不能有小數）");
                 const req = { id: Date.now().toString() + Math.random().toString(36).slice(2), type: 'teacher_loan', amount: amount, desc: `申請貸款 $${amount.toLocaleString()}`, applicant: user.name, status: 'pending' };
                 const { doc, updateDoc, arrayUnion } = window.firebaseModules;
                 await updateDoc(doc(db,'artifacts',DB_VERSION,'classes',cls,'companies',compId), { requests: arrayUnion(req) });
@@ -1437,7 +1656,8 @@
                 const userRef = payload.userId ? doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'users', payload.userId) : null;
                 try {
                     if (action === 'hire') {
-    if (Number(payload.salary) < 0) return notify("❌ 薪資不能為負數！");
+    const salErr = checkSalary(payload.salary);
+    if (salErr) return notify(salErr);
     if (!userRef) return notify("錯誤：找不到使用者");
                         const { runTransaction } = window.firebaseModules;
                         await runTransaction(db, async (t) => {
@@ -1467,7 +1687,8 @@
                         notify("❌ 已解雇");
                     }
                     if (action === 'set_salary') {
-    if (Number(payload.salary) < 0) return notify("❌ 薪資不能為負數！");
+    const salErr2 = checkSalary(payload.salary);
+    if (salErr2) return notify(salErr2);
                         const { runTransaction } = window.firebaseModules;
                         await runTransaction(db, async (t) => {
                             const cSnap = await t.get(compRef);
@@ -1491,10 +1712,11 @@
                         const [snap, compSnap] = await Promise.all([getDocs(q), getDoc(compRef)]);
                         if (!compSnap.exists()) return notify("❌ 讀取失敗");
                         let totalPay = 0; const updates = [];
-                        const bonusRatio = compSnap.data().bonusRatio || 0;
+                        // v1.2：發薪時也套上限（防止舊資料或被竄改的超高薪水/分紅）
+                        const bonusRatio = Math.min(Math.max(compSnap.data().bonusRatio || 0, 0), MAX_BONUS_RATIO);
                         snap.forEach(uDoc => {
                             const d = uDoc.data();
-                            const salary = d.salary || 0;
+                            const salary = Math.min(Math.max(d.salary || 0, 0), MAX_SALARY);
                             const bonus = Math.round(salary * bonusRatio / 100);
                             const pay = salary + bonus;
                             totalPay += pay;
@@ -1511,7 +1733,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                     if (action === 'audit') {
                         const req = payload.req;
                         if (payload.approve) {
-                            if (!req.cost || req.cost <= 0 || !req.qty || req.qty <= 0) return notify("❌ 單據金額或數量異常，無法核准");
+                            if (!req.cost || req.cost <= 0 || !isPosInt(req.qty)) return notify("❌ 單據金額或數量異常（數量須為正整數），無法核准，請按駁回");
                             // 資金不足檢查在 transaction 內部進行（避免使用 stale 的本地 state）
                             if (req.tag === 'b2b_buy') {
                                 const sellerRef = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'companies', req.sellerId);
@@ -1616,9 +1838,11 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                             }
                         }
                     }
-                    if (action === 'set_bonus') { 
-    if (Number(payload.ratio) < 0) return notify("❌ 分紅比例不能為負數！");
-    await updateDoc(compRef, { bonusRatio: Number(payload.ratio) }); 
+                    if (action === 'set_bonus') {
+    const ratio = Number(payload.ratio);
+    if (!Number.isInteger(ratio) || ratio < 0) return notify("❌ 分紅比例必須是 0 以上的整數");
+    if (ratio > MAX_BONUS_RATIO) return notify(`❌ 分紅比例上限 ${MAX_BONUS_RATIO}%`);
+    await updateDoc(compRef, { bonusRatio: ratio });
     notify("分紅更新"); 
 }
                 } catch(e) { console.error(e); notify("失敗: " + e.message); }
@@ -1697,7 +1921,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                 const compRef = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'companies', user.companyId);
                 const comp = comps[user.companyId];
                 if (type === 'req_buy') {
-                    if (!payload.qty || payload.qty <= 0) return notify("❌ 數量必須為正整數");
+                    if (!isPosInt(payload.qty)) return notify("❌ 數量必須為正整數（不能有小數）");
                     const totalCost = payload.cost * payload.qty;
                     const req = { id: Date.now().toString() + Math.random().toString(36).slice(2), type: 'finance_audit', tag: 'buy', item: payload.item, qty: payload.qty, unitCost: payload.cost, cost: totalCost, desc: `進口: ${payload.item} x${payload.qty}`, vendor: payload.vendor, applicant: user.name, status: 'pending' };
                     await updateDoc(compRef, { requests: arrayUnion(req) });
@@ -1723,15 +1947,15 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                 deductedItems.push({ name: need.name, qty: required, cost });
                             }
                             const inventoryUnitCost = (manufactureCost + rawMatTotal) / outputQty;  // 含原料的全成本
-                            const req = { id: Date.now().toString() + Math.random().toString(36).slice(2), type: 'teacher_iso', itemName: payload.recipe.name, qty: outputQty, unitCost: inventoryUnitCost, cost: manufactureCost, desc: `生產: ${payload.recipe.name} x${outputQty}`, applicant: user.name, status: 'pending', tag: 'produce', deductedItems, rawMatTotal };
+                            const req = { id: Date.now().toString() + Math.random().toString(36).slice(2), type: 'teacher_iso', itemName: payload.recipe.name, qty: outputQty, unitCost: inventoryUnitCost, cost: manufactureCost, desc: `生產: ${payload.recipe.name} x${outputQty}`, applicant: user.name, status: 'pending', tag: 'produce', deductedItems, rawMatTotal, ...(payload.quiz ? { quizOk: true, quizCh: payload.quiz.ch || '' } : {}) };
                             t.update(compRef, { inventory: newInv, requests: [...(cDoc.data().requests || []), req] });
                         });
-                        notify("📝 ISO 申請已送出");
+                        notify(payload.quiz ? "✅ 答對了！ISO 申請已送出" : "📝 ISO 申請已送出");
                     } catch(err) { notify(`❌ ${err.message}`); }
                 }
                 if (type === 'req_b2b_buy') {
-                    if (!payload.qty || payload.qty <= 0) return notify("❌ 數量必須為正整數");
-                    if (!payload.price || payload.price <= 0) return notify("❌ 單價必須為正數");
+                    if (!isPosInt(payload.qty)) return notify("❌ 數量必須為正整數（不能有小數）");
+                    if (!isPosInt(payload.price)) return notify("❌ 單價必須為正整數（不能有小數）");
                     if (payload.sellerId === user.companyId) return notify("❌ 不能向自己公司採購");
                     const totalCost = payload.price * payload.qty;
                     const req = { id: Date.now().toString() + Math.random().toString(36).slice(2), type: 'finance_audit', tag: 'b2b_buy', item: payload.item, qty: payload.qty, unitCost: payload.price, cost: totalCost, desc: `採購: 向${payload.vendorName}買 ${payload.item} x${payload.qty}`, vendor: payload.vendorName, sellerId: payload.sellerId, applicant: user.name, status: 'pending' };
@@ -1739,8 +1963,8 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                     notify("📝 採購單已送交財務");
                 }
                 if (type === 'req_virtual_buy') {
-                    if (!payload.qty || payload.qty <= 0) return notify("❌ 數量必須為正整數");
-                    if (!payload.price || payload.price <= 0) return notify("❌ 單價異常");
+                    if (!isPosInt(payload.qty)) return notify("❌ 數量必須為正整數（不能有小數）");
+                    if (!isPosInt(payload.price)) return notify("❌ 單價異常");
                     const totalCost = payload.price * payload.qty;
                     const req = { id: Date.now().toString() + Math.random().toString(36).slice(2), type: 'finance_audit', tag: 'virtual_buy', item: payload.item, qty: payload.qty, unitCost: payload.price, cost: totalCost, desc: `虛擬廠採購: 向 ${payload.vendorName} 買 ${payload.item} x${payload.qty}`, vendor: payload.vendorName, applicant: user.name, status: 'pending' };
                     await updateDoc(compRef, { requests: arrayUnion(req) });
@@ -1754,8 +1978,8 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                 }
                 if (type === 'req_loan') { await LoanAction(user, user.companyId, payload.amount, db, cls, notify); }
                 if (type === 'sell_b2b_quote') {
-                    if (!payload.qty || payload.qty <= 0) return notify("❌ 數量必須為正整數");
-                    if (!payload.price || payload.price <= 0) return notify("❌ 單價必須為正數");
+                    if (!isPosInt(payload.qty)) return notify("❌ 數量必須為正整數（不能有小數）");
+                    if (!isPosInt(payload.price)) return notify("❌ 單價必須為正整數（不能有小數）");
                     if (payload.targetId === user.companyId) return notify("❌ 不能報價給自己公司");
                     try { deductInventory(comp.inventory, payload.itemName, payload.qty); } catch(e) { return notify(e.message); }
                     const { doc, runTransaction } = window.firebaseModules;
@@ -1775,6 +1999,57 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                         t.update(targetRef, { requests: [...(tDoc.data().requests || []), req] });
                     });
                     notify("📝 報價單已送出，等待對方審核");
+                }
+            };
+
+            // v1.2 研發答題：按「生產」→ 先檢查原料 → 出 1 題 → 答對才送 ISO；答錯冷卻 30 秒、原料不扣
+            const quizKeys = () => ({ pend: `CE_QUIZ_PENDING_${user.id}`, last: `CE_QUIZ_LAST_${user.id}` });
+            const startProduce = async (recipe, rawQty) => {
+                const batches = Number(rawQty);
+                if (!isPosInt(batches)) return notify("❌ 生產批次必須為正整數（不能有小數）");
+                const lockLeft = Math.ceil(((user.quizLockUntil || 0) - Date.now()) / 1000);
+                if (lockLeft > 0) return notify(`⏳ 剛才答錯了，還要 ${lockLeft} 秒才能再生產`);
+                const comp = comps[user.companyId];
+                if (!comp) return;
+                // 先確認原料夠，免得答對了才發現不能生產
+                const agg = getAggregatedInventory(comp.inventory || []);
+                for (const n of recipe.needs) {
+                    const have = (agg.find(i => i.name === n.name) || {}).quantity || 0;
+                    if (have < n.qty * batches) return notify(`❌ 原料不足：${n.name}（剩 ${have}，需要 ${n.qty * batches}）`);
+                }
+                const { doc, getDoc } = window.firebaseModules;
+                let pool = [];
+                try {
+                    const snap = await getDoc(doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'settings', 'quiz'));
+                    if (snap.exists() && Array.isArray(snap.data().questions)) pool = snap.data().questions;
+                } catch (e) { console.error(e); return notify("❌ 讀取題目失敗，請再按一次"); }
+                if (pool.length === 0) return opAction('req_produce', { recipe, qty: batches }); // 老師今天不出題 → 照舊直接送 ISO
+                const k = quizKeys();
+                // 按「先不要」再打開仍是同一題（防止跳過難題）；答完才換題，且不連續出同一題
+                let q = pool.find(x => x.id === lsGet(k.pend));
+                if (!q) {
+                    const last = lsGet(k.last);
+                    const cand = pool.length > 1 ? pool.filter(x => x.id !== last) : pool;
+                    q = cand[Math.floor(Math.random() * cand.length)];
+                    lsSet(k.pend, q.id);
+                }
+                setQuizState({ q, recipe, qty: batches, picked: '', result: null });
+            };
+            const submitQuiz = async () => {
+                const st = quizState;
+                if (!st || st.result || !st.picked) return;
+                const ok = st.picked === st.q.a;
+                const k = quizKeys();
+                lsDel(k.pend); lsSet(k.last, st.q.id);
+                const { doc, updateDoc, increment } = window.firebaseModules;
+                const uRef = doc(db, 'artifacts', DB_VERSION, 'classes', cls, 'users', user.id);
+                if (ok) {
+                    setQuizState(null);
+                    try { await updateDoc(uRef, { quizRight: increment(1) }); } catch (e) { console.error(e); }
+                    await opAction('req_produce', { recipe: st.recipe, qty: st.qty, quiz: { ch: st.q.ch || '' } });
+                } else {
+                    setQuizState({ ...st, result: 'wrong' });
+                    try { await updateDoc(uRef, { quizWrong: increment(1), quizLockUntil: Date.now() + QUIZ_WRONG_COOLDOWN_MS }); } catch (e) { console.error(e); }
                 }
             };
 
@@ -1905,8 +2180,10 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
             }
 
             if (view === 'company') {
+                if (!user || !user.companyId) return <div className="p-10 text-center">🔄 返回個人頁...</div>;
                 const c = comps[user.companyId];
                 if(!c) return <div className="p-10 text-center">Loading...</div>;
+                const quizLockLeft = Math.max(0, Math.ceil(((user.quizLockUntil || 0) - Math.max(nowTick, Date.now())) / 1000));
                 const role = user.role;
                 const isCEO = role==='CEO';
                 const isHR = role==='人資經理' || isCEO;
@@ -1921,7 +2198,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                 return (
                     <div className="min-h-screen bg-slate-100 pb-20 fade-in main-container">
                         <NewsBanner text={globalNews} />
-                        <header className="bg-white p-4 shadow sticky top-0 z-20 flex justify-between items-center flex-wrap gap-2">
+                        <header className="bg-white p-4 shadow sticky z-20 flex justify-between items-center flex-wrap gap-2" style={{ top: 'var(--news-h, 0px)' }}>
                             <div><h1 className="font-bold text-lg">{c.name} <span className="text-xs bg-purple-100 text-purple-700 px-2 rounded">Lv{techLvl}</span></h1><span className={`role-badge role-${ROLE_CLASS_MAP[role] || 'default'}`}>{user.name} ({role})</span></div>
                             <div className="flex gap-2">
                                 {isCEO && <Button color="blue" className="text-sm py-1" onClick={()=>setShowCharts(c)}>📊 全部圖表</Button>}
@@ -1954,7 +2231,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                         ))}
                                     </div>
                                     <div>
-                                        <h4 className="font-bold text-sm text-slate-600 mb-2">員工管理 & 薪資調整</h4>
+                                        <h4 className="font-bold text-sm text-slate-600 mb-2">員工管理 & 薪資調整 <span className="font-normal text-xs text-slate-400">（月薪上限 ${MAX_SALARY.toLocaleString()}）</span></h4>
                                         <div className="space-y-2">
                                             {(c.employees||[]).map(e => (
                                                 <div key={e.id} className="bg-slate-50 p-2 rounded text-sm border">
@@ -1983,7 +2260,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                     </div>
                                     <div className="flex gap-2 mb-4">
                                         <Button color="blue" className="flex-1 py-3" onClick={()=>financeAction('pay_all')}>💸 發放薪資</Button>
-                                        <div className="flex-1 flex gap-1 items-center border p-1 rounded bg-slate-50"><span className="text-xs font-bold whitespace-nowrap">分紅%</span><input id="bonusInput" type="number" min="0" step="1" onKeyDown={blockNonInt} defaultValue={c.bonusRatio} className="w-full p-1 border rounded text-xs" /><Button className="py-1 px-2 text-xs" onClick={()=>financeAction('set_bonus', {ratio:document.getElementById('bonusInput').value})}>設</Button></div>
+                                        <div className="flex-1 flex gap-1 items-center border p-1 rounded bg-slate-50"><span className="text-xs font-bold whitespace-nowrap">分紅%(≤{MAX_BONUS_RATIO})</span><input id="bonusInput" type="number" min="0" max={MAX_BONUS_RATIO} step="1" onKeyDown={blockNonInt} defaultValue={c.bonusRatio} className="w-full p-1 border rounded text-xs" /><Button className="py-1 px-2 text-xs" onClick={()=>financeAction('set_bonus', {ratio:document.getElementById('bonusInput').value})}>設</Button></div>
                                     </div>
                                     <div className="mt-2 border-t pt-2 mb-4">
                                         <h4 className="font-bold text-sm text-slate-600 mb-2">🏦 資金週轉</h4>
@@ -2031,20 +2308,24 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                         )}
                                         {!isDownstream && RECIPES[c.id] && (
                                             <div className="bg-slate-50 p-3 rounded mt-4">
-                                                <h4 className="font-bold text-sm mb-2 text-purple-800">🔨 生產 (需審核)</h4>
-                                                {Object.entries(RECIPES[c.id]).filter(([lvl]) => Number(lvl) <= techLvl).map(([lvl, recipe]) => (
+                                                <h4 className="font-bold text-sm mb-1 text-purple-800">🔨 生產 (先答題，再老師審核)</h4>
+                                                <p className="text-xs text-slate-500 mb-2">🔬 老師有出題時，按「生產」要先答對 1 題理化題，才會送給老師 ISO 審核。{quizLockLeft > 0 && <span className="text-red-600 font-bold"> ⏳ 答錯冷卻中，還要 {quizLockLeft} 秒</span>}</p>
+                                                {Object.entries(RECIPES[c.id]).filter(([lvl]) => Number(lvl) <= techLvl).map(([lvl, recipe]) => {
+                                                    const est = estimateProduceUnitCost(recipe, aggInventory, c.id);
+                                                    return (
                                                     <div key={lvl} className="mb-2 border-b pb-2 last:border-0">
-                                                        <div className="flex justify-between text-xs font-bold mb-1">
+                                                        <div className="flex justify-between text-xs font-bold mb-1 flex-wrap gap-1">
                                                             <span>Lv{lvl} {recipe.name}</span>
-                                                            <span className="text-slate-500">${(recipe.cost/recipe.yield).toLocaleString()}/個</span>
+                                                            <span className="text-slate-500">{est.total != null ? `≈ $${est.total.toLocaleString()}/個（製造 $${est.make.toLocaleString()}＋原料 $${est.mat.toLocaleString()}）` : `製造 $${est.make.toLocaleString()}/個＋零件（看進貨價）`}</span>
                                                         </div>
                                                         <div className="flex gap-2 items-center">
                                                             <span className="text-xs flex-1 text-slate-500">需: {recipe.needs.map(n=>`${n.name}x${n.qty}`).join(', ')}</span>
                                                             <input id={`prodQty-${lvl}`} type="number" min="1" step="1" onKeyDown={blockNonInt} placeholder="批次" className="w-12 p-1 border rounded text-xs" />
-                                                            <Button color="green" className="py-0 px-2 text-xs" onClick={async ()=>{ const q=document.getElementById(`prodQty-${lvl}`).value; if(!q) return; await opAction('req_produce', {recipe, qty:Number(q)}); }}>生產</Button>
+                                                            <Button color="green" className="py-0 px-2 text-xs" disabled={quizLockLeft > 0} onClick={async ()=>{ const q=document.getElementById(`prodQty-${lvl}`).value; if(!q) return notify("請先輸入批次"); await startProduce(recipe, q); }}>{quizLockLeft > 0 ? `⏳${quizLockLeft}s` : '生產'}</Button>
                                                         </div>
                                                     </div>
-                                                ))}
+                                                    );
+                                                })}
                                                 <div className="mt-2 text-xs space-y-1">{(c.requests||[]).filter(r => r.tag==='produce' || r.type==='teacher_iso').map(r => (<div key={r.id} className="flex items-center gap-1 text-purple-600"><span>⏳ {r.desc}</span><span className="bg-white px-1 border rounded">{r.type==='teacher_iso'?'等老師 ISO':'等財務'}</span></div>))}</div>
                                             </div>
                                         )}
@@ -2125,6 +2406,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                         {quoteItem && <SellerQuoteModal item={quoteItem} allComps={comps} myCompId={c.id} onClose={()=>setQuoteItem(null)} onConfirm={async (payload)=>{ await opAction('sell_b2b_quote', payload); setQuoteItem(null); }} />}
                         {showReport && <FinancialReportModal transactions={c.transactions} capital={c.capital} onClose={()=>setShowReport(false)} />}
                         {showCharts && <CompanyChartsModal company={showCharts} scope={isCEO ? 'all' : (isFin ? 'finance' : isRnD ? 'rnd' : isSales ? 'sales' : (role === '人資經理' ? 'hr' : isProcure ? 'procure' : 'all'))} onClose={()=>setShowCharts(null)} />}
+                        {quizState && <ProduceQuizModal state={quizState} onPick={(L)=>setQuizState(s => (s && !s.result) ? { ...s, picked: L } : s)} onSubmit={submitQuiz} onClose={()=>setQuizState(null)} />}
                         {msg && <div className="notification-toast">{msg}</div>}
                     </div>
                 );
@@ -2140,10 +2422,11 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                 <Button color="yellow" onClick={()=>setShowPwdModal(true)}>密碼</Button>
                                 <Button color="yellow" onClick={()=>setShowResetPwd(true)}>🔑 重置學生密碼</Button>
                                 <Button color="purple" onClick={()=>setShowNewsModal(true)}>📣 新聞</Button>
+                                <Button color="purple" onClick={()=>setShowQuizCfg(true)}>📚 題庫章節</Button>
                                 <Button color="blue" onClick={()=>setShowLivingCostConfirm(true)}>扣生活費</Button>
                                 <Button color="blue" onClick={()=>setTaxModal('vat')}>📅 月結營業稅</Button>
                                 <Button color="yellow" onClick={()=>setTaxModal('income')}>📆 期末營所稅</Button>
-                                <Button color="gray" className="text-xs px-2" onClick={()=>setShowResetTaxConfirm(true)}>🔓 重置稅務</Button>
+                                <Button color="gray" className="text-xs px-2" onClick={()=>setShowResetTaxConfirm(true)}>🔓 解鎖營所稅</Button>
                                 <Button color="purple" onClick={()=>setShowHistory(true)}>📋 學生歷程</Button>
                                 <Button color="green" onClick={()=>setShowSettlement(true)}>🏆 結算</Button>
                                 <Button color="blue" onClick={()=>setShowTeacherCharts(true)}>📊 公司圖表</Button>
@@ -2152,6 +2435,20 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                 <Button color="gray" onClick={doLogout}>登出</Button>
                             </div>
                         </header>
+
+                        <Card className="mb-6 border-l-4 border-purple-500 bg-purple-50">
+                            <div className="flex justify-between items-center flex-wrap gap-2">
+                                <div>
+                                    <h3 className="font-bold text-purple-800">📚 研發答題題庫</h3>
+                                    {quizCfg === null ? <p className="text-sm text-slate-500">讀取中...</p> :
+                                        (Array.isArray(quizCfg.chapters) && quizCfg.chapters.length > 0) ?
+                                            <p className="text-sm text-slate-700">{quizCfg.chapters.map(ch => `${ch} ${QUIZ_CHAPTERS[ch] || ''}`).join('、')}（共 {(quizCfg.questions || []).length} 題）</p> :
+                                            <p className="text-sm text-slate-700">目前不出題：學生按生產會直接送 ISO</p>}
+                                    {quizCfg && quizCfg.date && quizCfg.date !== todayStr() && <p className="text-xs text-amber-700">⚠️ 這是 {quizCfg.date} 的設定</p>}
+                                </div>
+                                <Button color="purple" onClick={()=>setShowQuizCfg(true)}>選擇章節</Button>
+                            </div>
+                        </Card>
 
                         <Card className="mb-6 border-l-4 border-blue-500 bg-blue-50">
                             <h3 className="font-bold text-blue-800 mb-2">📢 政府採購需求</h3>
@@ -2201,7 +2498,7 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                                 <h3 className="font-bold text-purple-800 mb-2">🏭 ISO 審核</h3>
                                 {Object.values(comps).flatMap(c=>c.requests.filter(r=>r.type==='teacher_iso').map(r=>({...r, compId:c.id, compName:c.name}))).map(req => (
                                     <div key={req.id} className="flex justify-between items-center bg-white p-2 rounded mb-1 shadow-sm">
-                                        <span className="text-sm"><b>{req.compName}</b> 產 {req.desc}</span>
+                                        <span className="text-sm"><b>{req.compName}</b> 產 {req.desc}{req.quizOk && <span className="ml-2 text-xs bg-emerald-100 text-emerald-800 px-1 rounded">✅ 答對 {req.quizCh || ''}</span>}</span>
                                         <div className="flex gap-1">
                                             <Button color="green" className="py-0 px-2 text-xs" onClick={async () => {
                                                 const {doc, runTransaction} = window.firebaseModules;
@@ -2276,7 +2573,8 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
                         {fineModal && <AmountInputModal title={`對 ${fineModal.compName} 罰款`} color="red" defaultVal={1000000} onClose={()=>setFineModal(null)} onSubmit={async (v)=>{ await adjustCompanyCapital(fineModal.compId, -Math.abs(v), `罰款 $${Math.abs(v).toLocaleString()}`); setFineModal(null); }} />}
                         {bonusModal && <AmountInputModal title={`發獎金給 ${bonusModal.compName}`} color="green" defaultVal={100000} onClose={()=>setBonusModal(null)} onSubmit={async (v)=>{ await adjustCompanyCapital(bonusModal.compId, Math.abs(v), `發獎金 $${Math.abs(v).toLocaleString()}`); setBonusModal(null); }} />}
                         {taxModal && <TaxSettleModal mode={taxModal} comps={comps} onClose={()=>setTaxModal(null)} onConfirm={taxModal === 'vat' ? settleAllVat : settleAllIncomeTax} />}
-                        {showResetTaxConfirm && <ConfirmModal title="重置稅務結算" message="將所有公司的「已結營業稅基」歸 0、「期末營所稅旗標」解除。\n下次月結會把全部累計銷售再扣一次稅，請確認時機！" onConfirm={resetAllTaxSettlement} onCancel={()=>setShowResetTaxConfirm(false)} />}
+                        {showResetTaxConfirm && <ConfirmModal title="解鎖期末營所稅" message={"將解除所有公司的「期末營所稅已結算」標記，之後可以再按一次「📆 期末營所稅」。\n注意：再按會以全部累計淨利再扣一次。\n\n已繳過的營業稅不受影響，不會重扣。"} onConfirm={resetAllTaxSettlement} onCancel={()=>setShowResetTaxConfirm(false)} />}
+                        {showQuizCfg && <QuizChapterModal current={quizCfg} onClose={()=>setShowQuizCfg(false)} onSave={saveQuizChapters} />}}
                         {orphanQueue.length > 0 && <OrphanageModal studentName={orphanQueue[0].name} children={orphanQueue[0].children} onClose={()=>setOrphanQueue(q=>q.slice(1))} />}
                         {msg && <div className="notification-toast">{msg}</div>}
                     </div>
@@ -2289,6 +2587,6 @@ if (totalPay < 0) return notify("❌ 總發放金額異常，不能發放負數�
         root.render(<App />);
     </script>
     <!-- 版本號：讓真機一眼分辨新版與快取舊版；不擋點擊 -->
-    <div style="position:fixed;left:4px;bottom:2px;font-size:10px;opacity:.4;color:#888;pointer-events:none;z-index:1">v1.1</div>
+    <div style="position:fixed;left:4px;bottom:2px;font-size:10px;opacity:.4;color:#888;pointer-events:none;z-index:1">v1.3</div>
 </body>
 </html>
